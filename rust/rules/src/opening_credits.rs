@@ -57,8 +57,18 @@ pub fn opening_do_credits(opening: &mut Opening, host: &mut impl Drawing) {
         BANNER_X,
         BANNER_Y,
     );
-    host.copy_to_screen(&opening.scene, &opening.screen, &CREDIT_BAND, &CREDIT_BAND);
-    host.copy_to_port(&opening.scene, &opening.window, &CREDIT_BAND, &CREDIT_BAND);
+    host.copy_to_screen(
+        &opening.scene,
+        &opening.window.screen,
+        &CREDIT_BAND,
+        &CREDIT_BAND,
+    );
+    host.copy_to_port(
+        &opening.scene,
+        &opening.window.port,
+        &CREDIT_BAND,
+        &CREDIT_BAND,
+    );
 }
 
 /// The original's `Opening_UnDoCredits`: when a credit is up and the scroll has reached its
@@ -79,8 +89,18 @@ pub fn opening_un_do_credits(opening: &mut Opening, host: &mut impl Drawing) {
         &BAND_WITHOUT_CREDIT,
         &CREDIT_BAND,
     );
-    host.copy_to_port(&opening.scene, &opening.window, &CREDIT_BAND, &CREDIT_BAND);
-    host.copy_to_screen(&opening.scene, &opening.screen, &CREDIT_BAND, &CREDIT_BAND);
+    host.copy_to_port(
+        &opening.scene,
+        &opening.window.port,
+        &CREDIT_BAND,
+        &CREDIT_BAND,
+    );
+    host.copy_to_screen(
+        &opening.scene,
+        &opening.window.screen,
+        &CREDIT_BAND,
+        &CREDIT_BAND,
+    );
     opening.credit_shown = NOT_SHOWN;
     opening.credit_index = opening.credit_index.wrapping_add(1);
 }

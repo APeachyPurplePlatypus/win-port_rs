@@ -184,6 +184,8 @@ enum system_call {
     START_TIMER,
     OPEN_RESOURCE_FILE,
     CLOSE_RESOURCE_FILE,
+    UNLOCK_RESOURCE,
+    RELEASE_RESOURCE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -302,6 +304,18 @@ void close_noted_resource_file(unsigned file)
     close_resource_dll(file);
     if (noting_resource_files)
         note_call(CLOSE_RESOURCE_FILE, 0)->long_number = (u16)file;
+}
+
+/* The opening's resources let go of, which Opening::~Opening's calls are sent to: noted
+ * with the resource as the 32-bit number. */
+__attribute__((weak)) void opening_resource_unlocked(void *resource)
+{
+    note_call(UNLOCK_RESOURCE, 0)->long_number = (far_ref)resource;
+}
+
+__attribute__((weak)) void opening_resource_released(void *resource)
+{
+    note_call(RELEASE_RESOURCE, 0)->long_number = (far_ref)resource;
 }
 
 __attribute__((weak)) void MSDoAllTasks(void) { note_call(DO_ALL_TASKS, 0); }
@@ -6494,7 +6508,11 @@ static struct {
     char before_port1[0xc4];
     GRPort port1;
     GRPort port2;
-    char before_ship_path[0x53e - 0x110];
+    CTable table;
+    void *ship_path_res;
+    void *credit_times_res;
+    void *credit_spots_res;
+    void *monster_events_res;
     Point *ship_path;
     CreditCue *credit_times;
     char before_monster_events[0x54a - 0x546];
@@ -6541,6 +6559,8 @@ _Static_assert(__builtin_offsetof(__typeof__(opening), sound_played) == 0x1e86,
                "the opening's note of its tune is not where the game has it");
 _Static_assert(__builtin_offsetof(__typeof__(opening), port2) == 0xea,
                "the opening's port of what is behind the ship is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), ship_path_res) == 0x52e,
+               "the opening's resources are not where the game has them");
 _Static_assert(__builtin_offsetof(__typeof__(opening), ship_path) == 0x53e,
                "the opening's ship's path is not where the game has it");
 _Static_assert(__builtin_offsetof(__typeof__(opening), logo) == 0x56c,
@@ -6926,6 +6946,57 @@ static void draw_Opening_Play(void)
     drawn_result = opening.sequence_done;
 }
 static void run_Opening_Play_cases(void) { run_drawn_cases(draw_Opening_Play); }
+
+/* Opening::~Opening
+ * The opening, nought but for what the case gives it, let go of over a backdrop whose
+ * handlers are the case's first handler and those after it in turn.
+ * case:   what the system answers, the opening's window, the surfaces of its own port, of
+ *         its scene and of what is behind its ship, its resources in the order they are
+ *         laid out (32-bit each), its palette (16-bit) and the first handler (32-bit)
+ * answer: how many calls it made on the system (one byte), the calls, and the backdrop's
+ *         handlers (32-bit each) */
+#define BACKDROP_HANDLERS 23
+extern void unmake_opening(void *opening) __asm__("_ZN7OpeningD1Ev");
+
+static void run_Opening_dtor_cases(void)
+{
+    static EventWin opening_backdrop;
+    struct {
+        far_ref system_answer;
+        far_ref window;
+        far_ref surfaces[3];
+        far_ref resources[4];
+        u16 palette;
+        far_ref first_handler;
+    } __attribute__((packed)) ending_given;
+    far_ref *handlers = (far_ref *)&opening_backdrop.on_mousemove;
+    int handler;
+
+    g_backdrop_win = &opening_backdrop;
+    while (read_exactly(&ending_given, sizeof ending_given)) {
+        __builtin_memset(&opening, 0, sizeof opening);
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = ending_given.system_answer;
+        ((GRPort *)&opening)->win = (void *)ending_given.surfaces[0];
+        ((DialogWin *)((char *)&opening + PORT_DIALOG_BASE))->win = (void *)ending_given.window;
+        opening.port1.win = (void *)ending_given.surfaces[1];
+        opening.port2.win = (void *)ending_given.surfaces[2];
+        opening.table.hpal = ending_given.palette;
+        opening.ship_path_res = (void *)ending_given.resources[0];
+        opening.credit_times_res = (void *)ending_given.resources[1];
+        opening.credit_spots_res = (void *)ending_given.resources[2];
+        opening.monster_events_res = (void *)ending_given.resources[3];
+        for (handler = 0; handler < BACKDROP_HANDLERS; handler++)
+            handlers[handler] = ending_given.first_handler + handler;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        unmake_opening(&opening);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        write_exactly(handlers, BACKDROP_HANDLERS * sizeof *handlers);
+    }
+    g_backdrop_win = 0;
+}
 
 /* Opening_OpeningKeys, Opening_OpeningMouse
  * As for Opening_RefreshUpdatePort, the opening being the game's.
@@ -16884,6 +16955,73 @@ CHILD_WINDOW_MAKING_RUNNER(PediaWin_ctor, pedia_window_object, make_pedia_window
                            PEDIA_WINDOW_CLOSE_BUTTON,
                            PEDIA_WINDOW_BYTES - PEDIA_WINDOW_CLOSE_BUTTON,
                            write_pedia_window_parts)
+
+/* MainWin_ctor: making the main window object, every byte of which held the same byte
+ * before.
+ * case:   that byte
+ * answer: the event window's parts as EventWin_ctor_1008_d500's runner writes them, without
+ *         the dialog window's, and how many bytes of the fields the port does not keep
+ *         changed (16-bit); the menu; then each child window in the order the object holds
+ *         them, as its own class's making runner writes it */
+#define MAIN_WINDOW_BYTES 0x3b0c
+#define MAIN_WINDOW_MENU 0x8c
+#define MAIN_WINDOW_MAP 0x8e
+#define MAIN_WINDOW_MINI 0x816
+#define MAIN_WINDOW_STAT 0xf9c
+#define MAIN_WINDOW_REPORT 0x173c
+#define MAIN_WINDOW_COLONY 0x1ff4
+#define MAIN_WINDOW_EUROPE 0x2a08
+#define MAIN_WINDOW_PEDIA 0x32b2
+static unsigned char main_window_object[MAIN_WINDOW_BYTES] __attribute__((aligned(4)));
+extern void make_main_window(void *window) __asm__("_ZN7MainWinC1Ev");
+
+/* Writes a made child window held in a bigger object, as CHILD_WINDOW_MAKING_RUNNER does. */
+static void write_made_child_window(const unsigned char *child, int child_bytes,
+                                    unsigned char before, int added_start, int added_bytes,
+                                    void (*write_added)(const void *, int))
+{
+    write_child_window_parts((const ColChild *)child, before);
+    write_added(child + added_start, added_bytes);
+    write_other_child_window_bytes_changed(child, child_bytes, before, added_start,
+                                           added_bytes);
+}
+
+static void run_MainWin_ctor_cases(void)
+{
+    const unsigned char *object = main_window_object;
+    DialogWin *window = (DialogWin *)main_window_object;
+    unsigned char before;
+
+    while (read_exactly(&before, 1)) {
+        __builtin_memset(main_window_object, before, sizeof main_window_object);
+        make_main_window(main_window_object);
+        write_event_window_parts(window);
+        write_i16(event_window_unkept_bytes_changed(window, before));
+        write_exactly(object + MAIN_WINDOW_MENU, sizeof(MenuClass));
+        write_made_child_window(object + MAIN_WINDOW_MAP, sizeof map_window_object, before,
+                                sizeof map_window_object, 0, write_nothing);
+        write_made_child_window(object + MAIN_WINDOW_MINI, sizeof mini_window_object, before,
+                                __builtin_offsetof(MiniWin, menu),
+                                sizeof mini_window_object.menu, write_exactly);
+        write_made_child_window(object + MAIN_WINDOW_STAT, STAT_WINDOW_BYTES, before,
+                                STAT_WINDOW_PICTURE, sizeof(GRPort), write_picture);
+        write_made_child_window(object + MAIN_WINDOW_REPORT, REPORT_WINDOW_BYTES, before,
+                                REPORT_WINDOW_CLOSE_BUTTON, sizeof(SImageButton),
+                                write_report_window_parts);
+        write_made_child_window(object + MAIN_WINDOW_COLONY, COLONY_WINDOW_BYTES, before,
+                                COLONY_WINDOW_REGION,
+                                COLONY_WINDOW_FLAGS - COLONY_WINDOW_REGION,
+                                write_colony_window_parts);
+        write_made_child_window(object + MAIN_WINDOW_EUROPE, EUROPE_WINDOW_BYTES, before,
+                                EUROPE_WINDOW_REGION,
+                                EUROPE_WINDOW_BYTES - EUROPE_WINDOW_REGION,
+                                write_europe_window_parts);
+        write_made_child_window(object + MAIN_WINDOW_PEDIA, PEDIA_WINDOW_BYTES, before,
+                                PEDIA_WINDOW_CLOSE_BUTTON,
+                                PEDIA_WINDOW_BYTES - PEDIA_WINDOW_CLOSE_BUTTON,
+                                write_pedia_window_parts);
+    }
+}
 
 static void run_PediaWin_dtor_cases(void)
 {
@@ -30402,6 +30540,7 @@ const struct oracle_runner window_system_runners[] = {
     { "StatWin_ctor", run_StatWin_ctor_cases },
     { "StatWin_dtor", run_StatWin_dtor_cases },
     { "Customize_ctor", run_Customize_ctor_cases },
+    { "MainWin_ctor", run_MainWin_ctor_cases },
     { "EuropeWin_ctor", run_EuropeWin_ctor_cases },
     { "EuropeWin_dtor", run_EuropeWin_dtor_cases },
     { "ColonyWin_ctor", run_ColonyWin_ctor_cases },
@@ -31337,6 +31476,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_DoShip", run_Opening_DoShip_cases },
     { "Opening_TimerProc", run_Opening_TimerProc_cases },
     { "Opening_Play", run_Opening_Play_cases },
+    { "Opening_dtor", run_Opening_dtor_cases },
     { "ColonyWin_LoadColony", run_ColonyWin_LoadColony_cases },
     { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },

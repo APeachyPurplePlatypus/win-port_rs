@@ -7,7 +7,9 @@ use crate::opening_credits::CreditCue;
 use crate::opening_monsters::{MonsterEvent, MonsterSlot};
 use crate::screen_area::{Point, Rect};
 use crate::sound::sound_play;
-use crate::window_ref::Screen;
+use crate::system_resources::ResourceRef;
+use crate::window_making::GameWindowParts;
+use crate::window_ref::ColorTable;
 
 pub const MONSTER_SLOT_COUNT: usize = 7;
 pub const TIMED_MONSTER_FRAMES: usize = 8;
@@ -25,12 +27,11 @@ pub const ANCHORED_FRAMES: usize = 0x36;
 /// The parts of the opening window that its routines use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opening {
-    /// The window's own port, which the scene is copied onto.
-    pub window: Port,
+    /// The window: its own port, which the scene is copied onto, and its screen part, onto
+    /// which the scene is copied while it pans.
+    pub window: GameWindowParts,
     /// The port the scene is drawn on.
     pub scene: Port,
-    /// The window's screen part, onto which the scene is copied while it pans.
-    pub screen: Screen,
     /// What the ship last covered on the scene, kept to be put back.
     pub behind_ship: Port,
     /// The area of `behind_ship` that holds what the ship covered.
@@ -82,6 +83,20 @@ pub struct Opening {
     pub ship_x: i16,
     pub ship_y: i16,
     pub sound_played: bool,
+    /// The colours the scene's picture was loaded with.
+    pub colors: ColorTable,
+    /// The game's resources the window holds while it is open.
+    pub resources: OpeningResources,
+}
+
+/// The game's resources the opening holds: the tables of the ship's path, of the credits'
+/// times and places, and of the creatures' events.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OpeningResources {
+    pub ship_path: ResourceRef,
+    pub credit_times: ResourceRef,
+    pub credit_spots: ResourceRef,
+    pub monster_events: ResourceRef,
 }
 
 /// The opening's state while its window is still being made.
@@ -140,7 +155,7 @@ pub fn opening_do_pan(opening: &mut Opening, host: &mut impl Drawing) {
         let title_band_scrolled = title_band_scrolled_by(scroll_left(opening));
         host.copy_to_screen(
             &opening.scene,
-            &opening.screen,
+            &opening.window.screen,
             &title_band_scrolled,
             &TITLE_BAND,
         );
@@ -169,15 +184,20 @@ pub fn opening_refresh_update_port(
     let shift = scroll_left(opening);
     host.copy_to_port(
         &opening.scene,
-        &opening.window,
+        &opening.window.port,
         &title_band_scrolled_by(shift),
         &TITLE_BAND,
     );
-    host.copy_to_port(&opening.scene, &opening.window, &LOWER_BAND, &LOWER_BAND);
+    host.copy_to_port(
+        &opening.scene,
+        &opening.window.port,
+        &LOWER_BAND,
+        &LOWER_BAND,
+    );
     if let Some(ship) = &opening.ship_sprite {
         host.draw_sprite(
             ship,
-            &opening.window,
+            &opening.window.port,
             opening.ship_x.wrapping_sub(shift),
             opening.ship_y,
         );
