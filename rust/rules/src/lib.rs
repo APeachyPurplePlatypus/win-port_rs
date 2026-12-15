@@ -243,6 +243,7 @@ pub mod opening_pages;
 pub mod opening_play;
 pub mod opening_ship;
 pub mod opening_tick;
+pub mod opening_window;
 pub mod orders_menu;
 pub mod ownership;
 pub mod palette_chart;

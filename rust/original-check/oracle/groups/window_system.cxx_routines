@@ -295,6 +295,7 @@ ReportWin_DoExtendedLaborReport
 get_game_options
 ReportWin_OnLaborClick
 Opening_Play
+Opening_dtor
 StatWin_Stats
 UpdateStats
 StatWin_LeftMouseClick

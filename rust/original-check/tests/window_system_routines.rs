@@ -309,6 +309,7 @@ use colonization_rules::opening_pages::{build_check, show_ship};
 use colonization_rules::opening_play::{opening_play, OPENING_TIMER_PROC};
 use colonization_rules::opening_ship::opening_do_ship;
 use colonization_rules::opening_tick::opening_timer_proc;
+use colonization_rules::opening_window::opening_dtor;
 use colonization_rules::orders_menu::{
     main_win_check_menu_items, main_win_menu_release_orders, main_win_right_mouse_click,
     ORDER_COUNT,
@@ -729,6 +730,8 @@ enum SystemCall {
     StartTimer,
     OpenResourceFile,
     CloseResourceFile,
+    UnlockResource,
+    ReleaseResource,
 }
 
 /// Matches `oracle/groups/window_system.c`: the handle of the palette the system makes for a
@@ -890,6 +893,8 @@ struct NotingSystem {
     /// How many tasks the opening plays for, as the oracle's runner of `Opening_Play` has
     /// it, and what its timer marks the opening done with at the last of them.
     opening_ending: Option<(usize, i8)>,
+    /// Whether resources let go of are noted, as the oracle notes the opening's.
+    notes_resources: bool,
 }
 
 /// Matches the oracle's runners of `Popup_exec` and `popup_ask`: how many tasks the popup's
@@ -1697,9 +1702,19 @@ impl Resources for NotingSystem {
         FarPointer(resource.0)
     }
 
-    fn unlock_resource(&mut self, _: ResourceRef) {}
+    fn unlock_resource(&mut self, resource: ResourceRef) {
+        if self.notes_resources {
+            self.note(SystemCall::UnlockResource, WindowRef::NONE)
+                .long_number = resource.0;
+        }
+    }
 
-    fn release_resource(&mut self, _: ResourceRef) {}
+    fn release_resource(&mut self, resource: ResourceRef) {
+        if self.notes_resources {
+            self.note(SystemCall::ReleaseResource, WindowRef::NONE)
+                .long_number = resource.0;
+        }
+    }
 
     fn resource_size(&mut self, resource: ResourceRef) -> u32 {
         served_text(resource.0).len() as u32
@@ -4477,6 +4492,7 @@ fn assert_thunk_matches_answering(routine: &str, thunk: Thunk, answers: &[u32]) 
                 focus_noted_by_id: false,
                 popup_run: None,
                 opening_ending: None,
+                notes_resources: false,
             };
             let mut objects = Objects {
                 screen: Screen {
@@ -4901,6 +4917,7 @@ fn each_routine_that_calls_a_window_back_matches_the_original() {
                     focus_noted_by_id: false,
                     popup_run: None,
                     opening_ending: None,
+                    notes_resources: false,
                 };
                 let result = ported_routine(
                     &mut game,
@@ -5009,6 +5026,7 @@ fn map_win_show_map_matches_the_original() {
                             focus_noted_by_id: false,
                             popup_run: None,
                             opening_ending: None,
+                            notes_resources: false,
                         };
                         map_win_show_map(
                             &mut system,
@@ -5147,6 +5165,7 @@ fn show_map_region_matches_the_original() {
                                 focus_noted_by_id: false,
                                 popup_run: None,
                                 opening_ending: None,
+                                notes_resources: false,
                             };
                             show_map_region(&game, &mut system, column, row, columns, rows);
                             ported_results.push(system.calls.len() as u8);
@@ -5318,6 +5337,7 @@ fn the_mini_window_click_routines_match_the_original() {
                                 focus_noted_by_id: false,
                                 popup_run: None,
                                 opening_ending: None,
+                                notes_resources: false,
                             };
                             ported_routine(
                                 &mut game,
@@ -5410,6 +5430,7 @@ fn the_scroll_page_routines_match_the_original() {
                         focus_noted_by_id: false,
                         popup_run: None,
                         opening_ending: None,
+                        notes_resources: false,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -5487,6 +5508,7 @@ fn set_bar_page_matches_the_original() {
                     focus_noted_by_id: false,
                     popup_run: None,
                     opening_ending: None,
+                    notes_resources: false,
                 };
                 let control = Control {
                     system_window: handle,
@@ -5587,6 +5609,7 @@ fn the_closing_screens_match_the_original() {
                         focus_noted_by_id: false,
                         popup_run: None,
                         opening_ending: None,
+                        notes_resources: false,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -5686,6 +5709,7 @@ fn the_screens_asked_to_close_match_the_original() {
                             focus_noted_by_id: false,
                             popup_run: None,
                             opening_ending: None,
+                            notes_resources: false,
                         };
                         let screen = Screen {
                             window: WindowRef(window),
@@ -5773,6 +5797,7 @@ fn win_clamp_client_size_matches_the_original() {
                         focus_noted_by_id: false,
                         popup_run: None,
                         opening_ending: None,
+                        notes_resources: false,
                     };
                     let screen = Screen {
                         window: WindowRef(window),
@@ -5863,6 +5888,7 @@ fn col_child_resize_cwin_matches_the_original() {
                     focus_noted_by_id: false,
                     popup_run: None,
                     opening_ending: None,
+                    notes_resources: false,
                 };
                 let screen = Screen {
                     window: WindowRef(window),
@@ -6112,6 +6138,7 @@ fn assert_placement_handler_matches(
                                 focus_noted_by_id: false,
                                 popup_run: None,
                                 opening_ending: None,
+                                notes_resources: false,
                             };
                             handle_event(&mut game, &mut system, &placed_window);
                             extend_with_prefs(&mut ported_results, &game.prefs);
@@ -6186,6 +6213,7 @@ fn quiet_system() -> NotingSystem {
         focus_noted_by_id: false,
         popup_run: None,
         opening_ending: None,
+        notes_resources: false,
     }
 }
 
@@ -6848,6 +6876,7 @@ fn noting_system(answer: u32) -> NotingSystem {
         focus_noted_by_id: false,
         popup_run: None,
         opening_ending: None,
+        notes_resources: false,
     }
 }
 
@@ -8654,6 +8683,7 @@ fn the_ok_clicks_match_the_original() {
                             focus_noted_by_id: false,
                             popup_run: None,
                             opening_ending: None,
+                            notes_resources: false,
                         };
                         let mut screen = EventWindow {
                             running,
@@ -8733,6 +8763,7 @@ fn europe_win_europe_show_big_matches_the_original() {
                     focus_noted_by_id: false,
                     popup_run: None,
                     opening_ending: None,
+                    notes_resources: false,
                 };
                 let window_port = Port {
                     window: WindowRef(surface),
@@ -9037,6 +9068,7 @@ fn script_system(script: &Script) -> NotingSystem {
         focus_noted_by_id: false,
         popup_run: None,
         opening_ending: None,
+        notes_resources: false,
     }
 }
 
@@ -10209,6 +10241,7 @@ impl DrawnCase {
             focus_noted_by_id: false,
             popup_run: None,
             opening_ending: None,
+            notes_resources: false,
         }
     }
 
@@ -16410,6 +16443,7 @@ fn a_list_that_counts_more_windows_than_it_has_is_refused() {
         focus_noted_by_id: false,
         popup_run: None,
         opening_ending: None,
+        notes_resources: false,
     };
     list_hide_items(&mut system, &list);
 }
@@ -19918,9 +19952,8 @@ fn monster_case(dice: &mut Dice, number: usize) -> MonsterCase {
 
 fn blank_opening() -> Opening {
     Opening {
-        window: Port::default(),
+        window: GameWindowParts::default(),
         scene: Port::default(),
-        screen: Screen::default(),
         behind_ship: Port::default(),
         behind_ship_area: Rect::default(),
         ship_area: Rect::default(),
@@ -19953,7 +19986,17 @@ fn blank_opening() -> Opening {
         ship_x: 0,
         ship_y: 0,
         sound_played: false,
+        colors: ColorTable::default(),
+        resources: OpeningResources::default(),
     }
+}
+
+/// The opening's window object with its port and its screen part on windows of their own.
+fn opening_window_on(port_window: u32, screen_window: u32) -> GameWindowParts {
+    let mut window = GameWindowParts::default();
+    window.port.window = WindowRef(port_window);
+    window.screen.window = WindowRef(screen_window);
+    window
 }
 
 fn opening_of(case: &MonsterCase) -> Opening {
@@ -20213,10 +20256,7 @@ fn opening_to_refresh(case: &DrawnCase) -> Opening {
     let mut ship = [Sprite::EMPTY];
     number_pictures(&mut ship, SHIP_PICTURE);
     Opening {
-        window: Port {
-            window: WindowRef(case.window),
-            ..Port::default()
-        },
+        window: opening_window_on(case.window, 0),
         scene: Port {
             window: WindowRef(case.surface),
             ..Port::default()
@@ -20321,6 +20361,125 @@ fn opening_opening_mouse_matches_the_original() {
     assert_opening_answered_as_the_original("Opening_OpeningMouse", |game, opening, system| {
         opening_opening_mouse(game, opening, system)
     });
+}
+
+/// Matches the oracle's runner of `Opening_dtor`: what the opening is given before it is let
+/// go of.
+struct OpeningEndingCase {
+    system_answer: u32,
+    window: u32,
+    surfaces: [u32; 3],
+    resources: [u32; 4],
+    palette: u16,
+    first_handler: u32,
+}
+
+impl OpeningEndingCase {
+    fn oracle_input(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for number in [self.system_answer, self.window]
+            .iter()
+            .chain(&self.surfaces)
+            .chain(&self.resources)
+        {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.palette.to_le_bytes());
+        bytes.extend(self.first_handler.to_le_bytes());
+        bytes
+    }
+
+    fn ported_results(&self) -> Vec<u8> {
+        let mut system = noting_system(self.system_answer);
+        system.notes_resources = true;
+        let mut game = Game::blank();
+        game.backdrop = Some(EventWindowParts {
+            screen: Screen::default(),
+            table: EventTable {
+                handlers: std::array::from_fn(|slot| {
+                    Handler(self.first_handler.wrapping_add(slot as u32))
+                }),
+            },
+            events: EventWindow::default(),
+        });
+        let [ship_path, credit_times, credit_spots, monster_events] =
+            self.resources.map(ResourceRef);
+        let mut opening = Opening {
+            window: opening_window_on(self.surfaces[0], self.window),
+            scene: Port {
+                window: WindowRef(self.surfaces[1]),
+                ..Port::default()
+            },
+            behind_ship: Port {
+                window: WindowRef(self.surfaces[2]),
+                ..Port::default()
+            },
+            colors: ColorTable {
+                palette: self.palette,
+                seed: 0,
+            },
+            resources: OpeningResources {
+                ship_path,
+                credit_times,
+                credit_spots,
+                monster_events,
+            },
+            ..blank_opening()
+        };
+        opening_dtor(&mut game, &mut system, &mut opening);
+        let mut results = Vec::new();
+        extend_with_calls(&mut results, &system);
+        let backdrop = game.backdrop.expect("the backdrop stays open");
+        for handler in backdrop.table.handlers {
+            results.extend(handler.0.to_le_bytes());
+        }
+        results
+    }
+}
+
+/// Each answer of the system, windows and surfaces at the ends of 32 bits and between and the
+/// same for several parts, resources each different and all the same, palettes at the ends
+/// of 16 bits, and handlers that wrap past 32 bits.
+///
+/// Left out: the pictures let go of, of which the oracle's stand-ins note nothing.
+#[test]
+fn opening_dtor_matches_the_original() {
+    const SURFACES: [[u32; 3]; 3] = [
+        [0x1060_a200, 0x1060_a300, 0x1060_a400],
+        [0, 0, 0],
+        [0x0b0c_0007, 0x0b0c_0007, u32::MAX],
+    ];
+    const RESOURCES: [[u32; 4]; 3] = [
+        [0x251c_0001, 0x251d_0002, 0x251f_0004, 0x251e_0003],
+        [0, 0, 0, 0],
+        [7, 7, u32::MAX, 1],
+    ];
+    const PALETTES: [u16; 3] = [0, 0x0b21, 0xffff];
+    const FIRST_HANDLERS: [u32; 3] = [0x1010_0100, 0, u32::MAX - 5];
+
+    let mut oracle_input = Vec::new();
+    let mut ported_results = Vec::new();
+    let mut variant = 0;
+    for system_answer in ANSWERS {
+        for window in WINDOWS {
+            for surfaces in SURFACES {
+                for resources in RESOURCES {
+                    variant += 1;
+                    let case = OpeningEndingCase {
+                        system_answer,
+                        window,
+                        surfaces,
+                        resources,
+                        palette: cycled(&PALETTES, variant),
+                        first_handler: cycled(&FIRST_HANDLERS, variant / 2),
+                    };
+                    oracle_input.extend(case.oracle_input());
+                    ported_results.extend(case.ported_results());
+                }
+            }
+        }
+    }
+    assert_matches_original("Opening_dtor", &oracle_input, &ported_results);
 }
 
 const HIGHLIGHT_REGIONS: usize = 8;
@@ -30697,10 +30856,7 @@ fn opening_do_pan_matches_the_original() {
         .collect();
     assert_drawn_with_more_as_the_original("Opening_DoPan", &cases, |case, _, system| {
         let mut opening = Opening {
-            screen: Screen {
-                window: WindowRef(case.window),
-                ..Screen::default()
-            },
+            window: opening_window_on(0, case.window),
             scene: Port {
                 window: WindowRef(case.surface),
                 ..Port::default()
@@ -30817,14 +30973,7 @@ fn credit_cases() -> Vec<DrawnCase> {
 fn assert_credits_shown_as_the_original(routine: &str, show: fn(&mut Opening, &mut NotingSystem)) {
     assert_drawn_with_more_as_the_original(routine, &credit_cases(), |case, _, system| {
         let mut opening = Opening {
-            window: Port {
-                window: WindowRef(case.window),
-                ..Port::default()
-            },
-            screen: Screen {
-                window: WindowRef(case.window ^ CREDITS_SCREEN_BITS),
-                ..Screen::default()
-            },
+            window: opening_window_on(case.window, case.window ^ CREDITS_SCREEN_BITS),
             scene: Port {
                 window: WindowRef(case.surface),
                 ..Port::default()
@@ -30973,16 +31122,10 @@ fn ship_cases() -> Vec<DrawnCase> {
 
 fn opening_with_ship(case: &DrawnCase) -> Opening {
     let [scroll, frame, state, sound_played, stopped_x, stopped_y] = case.numbers;
+    let mut window = opening_window_on(case.window, case.window ^ CREDITS_SCREEN_BITS);
+    window.port.width = case.port_width;
     let mut opening = Opening {
-        window: Port {
-            window: WindowRef(case.window),
-            width: case.port_width,
-            ..Port::default()
-        },
-        screen: Screen {
-            window: WindowRef(case.window ^ CREDITS_SCREEN_BITS),
-            ..Screen::default()
-        },
+        window,
         scene: Port {
             window: WindowRef(case.surface),
             ..Port::default()
@@ -46524,6 +46667,7 @@ impl AskCase {
             focus_noted_by_id: true,
             popup_run: Some(self.run),
             opening_ending: None,
+            notes_resources: false,
             ..script_system(&Script::of(&[]))
         }
     }

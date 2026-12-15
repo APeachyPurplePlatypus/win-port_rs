@@ -184,6 +184,8 @@ enum system_call {
     START_TIMER,
     OPEN_RESOURCE_FILE,
     CLOSE_RESOURCE_FILE,
+    UNLOCK_RESOURCE,
+    RELEASE_RESOURCE,
 };
 
 /* One call on the system: which, for which window, the numbers it was given (a handle
@@ -302,6 +304,18 @@ void close_noted_resource_file(unsigned file)
     close_resource_dll(file);
     if (noting_resource_files)
         note_call(CLOSE_RESOURCE_FILE, 0)->long_number = (u16)file;
+}
+
+/* The opening's resources let go of, which Opening::~Opening's calls are sent to: noted
+ * with the resource as the 32-bit number. */
+__attribute__((weak)) void opening_resource_unlocked(void *resource)
+{
+    note_call(UNLOCK_RESOURCE, 0)->long_number = (far_ref)resource;
+}
+
+__attribute__((weak)) void opening_resource_released(void *resource)
+{
+    note_call(RELEASE_RESOURCE, 0)->long_number = (far_ref)resource;
 }
 
 __attribute__((weak)) void MSDoAllTasks(void) { note_call(DO_ALL_TASKS, 0); }
@@ -6494,7 +6508,11 @@ static struct {
     char before_port1[0xc4];
     GRPort port1;
     GRPort port2;
-    char before_ship_path[0x53e - 0x110];
+    CTable table;
+    void *ship_path_res;
+    void *credit_times_res;
+    void *credit_spots_res;
+    void *monster_events_res;
     Point *ship_path;
     CreditCue *credit_times;
     char before_monster_events[0x54a - 0x546];
@@ -6541,6 +6559,8 @@ _Static_assert(__builtin_offsetof(__typeof__(opening), sound_played) == 0x1e86,
                "the opening's note of its tune is not where the game has it");
 _Static_assert(__builtin_offsetof(__typeof__(opening), port2) == 0xea,
                "the opening's port of what is behind the ship is not where the game has it");
+_Static_assert(__builtin_offsetof(__typeof__(opening), ship_path_res) == 0x52e,
+               "the opening's resources are not where the game has them");
 _Static_assert(__builtin_offsetof(__typeof__(opening), ship_path) == 0x53e,
                "the opening's ship's path is not where the game has it");
 _Static_assert(__builtin_offsetof(__typeof__(opening), logo) == 0x56c,
@@ -6926,6 +6946,57 @@ static void draw_Opening_Play(void)
     drawn_result = opening.sequence_done;
 }
 static void run_Opening_Play_cases(void) { run_drawn_cases(draw_Opening_Play); }
+
+/* Opening::~Opening
+ * The opening, nought but for what the case gives it, let go of over a backdrop whose
+ * handlers are the case's first handler and those after it in turn.
+ * case:   what the system answers, the opening's window, the surfaces of its own port, of
+ *         its scene and of what is behind its ship, its resources in the order they are
+ *         laid out (32-bit each), its palette (16-bit) and the first handler (32-bit)
+ * answer: how many calls it made on the system (one byte), the calls, and the backdrop's
+ *         handlers (32-bit each) */
+#define BACKDROP_HANDLERS 23
+extern void unmake_opening(void *opening) __asm__("_ZN7OpeningD1Ev");
+
+static void run_Opening_dtor_cases(void)
+{
+    static EventWin opening_backdrop;
+    struct {
+        far_ref system_answer;
+        far_ref window;
+        far_ref surfaces[3];
+        far_ref resources[4];
+        u16 palette;
+        far_ref first_handler;
+    } __attribute__((packed)) ending_given;
+    far_ref *handlers = (far_ref *)&opening_backdrop.on_mousemove;
+    int handler;
+
+    g_backdrop_win = &opening_backdrop;
+    while (read_exactly(&ending_given, sizeof ending_given)) {
+        __builtin_memset(&opening, 0, sizeof opening);
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = ending_given.system_answer;
+        ((GRPort *)&opening)->win = (void *)ending_given.surfaces[0];
+        ((DialogWin *)((char *)&opening + PORT_DIALOG_BASE))->win = (void *)ending_given.window;
+        opening.port1.win = (void *)ending_given.surfaces[1];
+        opening.port2.win = (void *)ending_given.surfaces[2];
+        opening.table.hpal = ending_given.palette;
+        opening.ship_path_res = (void *)ending_given.resources[0];
+        opening.credit_times_res = (void *)ending_given.resources[1];
+        opening.credit_spots_res = (void *)ending_given.resources[2];
+        opening.monster_events_res = (void *)ending_given.resources[3];
+        for (handler = 0; handler < BACKDROP_HANDLERS; handler++)
+            handlers[handler] = ending_given.first_handler + handler;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        unmake_opening(&opening);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+        write_exactly(handlers, BACKDROP_HANDLERS * sizeof *handlers);
+    }
+    g_backdrop_win = 0;
+}
 
 /* Opening_OpeningKeys, Opening_OpeningMouse
  * As for Opening_RefreshUpdatePort, the opening being the game's.
@@ -31405,6 +31476,7 @@ const struct oracle_runner window_system_runners[] = {
     { "Opening_DoShip", run_Opening_DoShip_cases },
     { "Opening_TimerProc", run_Opening_TimerProc_cases },
     { "Opening_Play", run_Opening_Play_cases },
+    { "Opening_dtor", run_Opening_dtor_cases },
     { "ColonyWin_LoadColony", run_ColonyWin_LoadColony_cases },
     { "EuropeWin_LoadEurope", run_EuropeWin_LoadEurope_cases },
     { "KingRoom", run_KingRoom_cases },

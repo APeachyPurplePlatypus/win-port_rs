@@ -2,7 +2,6 @@
 //! the title screen put together once it has arrived.
 
 use crate::drawing::{port_width_1010_2ba0, Sprite};
-use crate::event_table::EventTable;
 use crate::game::Game;
 use crate::host::{CdPlayer, Drawing, SoundPlayer, TickClock, WindowSystem};
 use crate::opening::{
@@ -12,9 +11,6 @@ use crate::opening_credits::{BAND_WITHOUT_CREDIT, CREDIT_BAND};
 use crate::row_wipe::{do_fizzle, Wipe};
 use crate::screen_area::{rect_height_1010_2b81, rect_width_1010_2b62, Point, Rect};
 use crate::sound::sound_play;
-use crate::window_making::GameWindowParts;
-use crate::window_object::{DialogWindow, GameWindow};
-use crate::window_ref::EventWindow;
 use crate::window_system::msget_ticks_1010_2bbf;
 
 const ROUTINE: &str = "Opening_DoShip";
@@ -184,29 +180,17 @@ fn put_up_the_title_screen(
         SHIP_AT_ANCHOR.x,
         SHIP_AT_ANCHOR.y,
     );
-    let logo_x = port_width_1010_2ba0(&opening.window) >> 1;
+    let logo_x = port_width_1010_2ba0(&opening.window.port) >> 1;
     host.draw_sprite(&opening.logo, &opening.scene, logo_x, 0);
     do_fizzle(
         &mut game.random,
         host,
         &opening.scene,
-        &window_of(opening),
+        &opening.window,
         &TITLE_FIZZLE,
     );
     opening.state = LAST_SCENE;
     opening.title_deadline = msget_ticks_1010_2bbf(clock).wrapping_add(TITLE_SCREEN_TICKS);
-}
-
-/// The opening's window as a game window, of which a fizzle uses the port and the screen.
-fn window_of(opening: &Opening) -> GameWindowParts {
-    GameWindowParts {
-        port: opening.window,
-        screen: opening.screen,
-        table: EventTable::EMPTY,
-        events: EventWindow::default(),
-        dialog: DialogWindow::default(),
-        game: GameWindow::default(),
-    }
 }
 
 fn place_on_path(opening: &Opening, index: i16) -> Point {
