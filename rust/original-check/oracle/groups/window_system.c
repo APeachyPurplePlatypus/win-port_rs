@@ -14317,6 +14317,93 @@ static void run_AboutWin_UpdateCredits_cases(void)
     copy_to_port_listener = 0;
 }
 
+/* AboutWin_DoCredits
+ * As AboutWin_UpdateCredits, on the same window, whose backdrop's window is
+ * ABOUT_BACKDROP_WINDOW, whose keys go to AboutWin_Keys and whose saved colours count up from
+ * the case's first. Each task handled is noted as a dialog's is, and from the case's task on
+ * each presses a key.
+ * case:   as AboutWin_UpdateCredits's, then the task the first key is pressed at and the
+ *         first saved colour (16-bit each)
+ * answer: the step after (16-bit), when the credits started and when the last step was shown
+ *         (32-bit each), the portraits shown after (25, 16-bit each), the game's random
+ *         numbers after (32-bit), how many calls were noted (one byte) and the calls */
+#define ABOUT_BACKDROP_WINDOW 0x1060a500
+
+extern void AboutWin_DoCredits(AboutWin *o);
+extern void AboutWin_Keys(void);
+
+static struct {
+    i16 first_key_task;
+    i16 first_saved_color;
+} __attribute__((packed)) key_given;
+
+static AboutWin credited_about;
+
+static i16 sends_away_on_click_or_key(void *window);
+
+static void press_a_key_from_the_task_asked(struct noted_call *note)
+{
+    note->numbers[0] = sends_away_on_click_or_key((char *)&credited_about + PORT_DIALOG_BASE);
+    if (++tasks_handled >= key_given.first_key_task)
+        AboutWin_Keys();
+}
+
+static void put_the_backdrop_and_the_saved_colours(AboutWin *about)
+{
+    EventTable *table = (EventTable *)((char *)about + PORT_DIALOG_BASE + PORT_SCREEN_DSIZE);
+    unsigned int color;
+
+    ((Screen *)about->win)->win = (void *)ABOUT_BACKDROP_WINDOW;
+    table->on_keydown = (void *)AboutWin_Keys;
+    for (color = 0; color < sizeof about->palette; color++)
+        about->palette[color] = (unsigned char)(key_given.first_saved_color + color);
+}
+
+static void run_AboutWin_DoCredits_cases(void)
+{
+    int seat;
+    i16 step_after;
+
+    for (seat = 0; seat < FATHER_SEATS; seat++) {
+        g_father_x[seat] = 24 * seat;
+        g_father_y[seat] = 40 + 12 * seat;
+    }
+    g_font_small.hfont = CREDITS_FONT_HANDLE;
+    copy_to_port_listener = note_copy_to_port;
+    do_task_listener = press_a_key_from_the_task_asked;
+    while (read_exactly(&credits_given, sizeof credits_given)) {
+        if (!read_exactly(&key_given, sizeof key_given))
+            exit(1);
+        put_the_about_window(&credited_about);
+        put_the_backdrop_and_the_saved_colours(&credited_about);
+        put_the_credit_tables();
+        g_about_step = credits_given.step;
+        g_about_done = 0;
+        __builtin_memset(&given, 0, sizeof given);
+        given.system_answer = (u32)credits_given.ticks;
+        ticks_to_report = credits_given.ticks;
+        generator_state = credits_given.random;
+        tasks_handled = 0;
+        __builtin_memset(noted, 0, sizeof noted);
+        calls_made = 0;
+        noting_a_stretch = 1;
+        first_call_noted = credits_given.first_call_noted;
+        calls_passed_over = 0;
+        AboutWin_DoCredits(&credited_about);
+        noting_a_stretch = 0;
+        step_after = (i16)g_about_step;
+        write_exactly(&step_after, 2);
+        write_exactly(&credited_about.start, 4);
+        write_exactly(&credited_about.last, 4);
+        write_exactly(credited_about.shown, sizeof credited_about.shown);
+        write_exactly(&generator_state, 4);
+        write_exactly(&calls_made, 1);
+        write_exactly(noted, sizeof noted);
+    }
+    do_task_listener = 0;
+    copy_to_port_listener = 0;
+}
+
 /* show_ship
  * Two pages of the opening shown one after the other, the opening's window made as the
  * program makes it when it starts. The texts are served as below; difficulty level d is
@@ -30832,6 +30919,7 @@ const struct oracle_runner window_system_runners[] = {
     { "woodcut", run_woodcut_cases },
     { "show_fathers", run_show_fathers_cases },
     { "AboutWin_UpdateCredits", run_AboutWin_UpdateCredits_cases },
+    { "AboutWin_DoCredits", run_AboutWin_DoCredits_cases },
     { "ShowFloor", run_ShowFloor_cases },
     { "declaration_of_independence", run_declaration_of_independence_cases },
     { "show_ship", run_show_ship_cases },

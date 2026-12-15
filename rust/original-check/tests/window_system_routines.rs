@@ -7,7 +7,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use colonization_rules::about_credits::{
-    about_win_update_credits, AboutWindowParts, CreditSteps, CREDIT_GROUP_COUNT, CREDIT_STEP_COUNT,
+    about_win_do_credits, about_win_update_credits, AboutWindowParts, CreditSteps,
+    CREDIT_GROUP_COUNT, CREDIT_STEP_COUNT,
 };
 use colonization_rules::about_pictures::{init_letter_sprites, AboutPictures, LETTER_COUNT};
 use colonization_rules::advisor_reports::{
@@ -518,8 +519,9 @@ use colonization_rules::window_classes::*;
 use colonization_rules::window_making::*;
 use colonization_rules::window_making_copies::*;
 use colonization_rules::window_marks::{
-    set_done_flag_1008_b362, work_buffer_dismiss_handler, OPENING_DISMISS_1040_7D80,
-    OPENING_DISMISS_1040_7D94, SET_DONE_FLAG_1008_B362, SET_DONE_FLAG_1008_B37C,
+    about_win_keys, set_done_flag_1008_b362, work_buffer_dismiss_handler, ABOUT_WIN_KEYS,
+    OPENING_DISMISS_1040_7D80, OPENING_DISMISS_1040_7D94, SET_DONE_FLAG_1008_B362,
+    SET_DONE_FLAG_1008_B37C,
 };
 use colonization_rules::window_object::{
     build_movie_window_1060_a56b, build_movie_window_1060_a5ef, build_window_owned,
@@ -1887,6 +1889,12 @@ impl WindowSystem for NotingSystem {
             i16::from(closing_sends_away),
         ];
         let tasks_handled = self.tasks_handled();
+        if table.handlers[Event::KeyDown as usize] == ABOUT_WIN_KEYS {
+            if tasks_handled >= FIRST_ABOUT_KEY_TASK.with(Cell::get) {
+                about_win_keys(game);
+            }
+            return self.answer as i16;
+        }
         if let Some(new_game) = self.new_game_run() {
             let page = new_game.waits_answered - new_game.choices.len();
             if tasks_handled - new_game.tasks_before_this_wait == new_game.page_tasks[page] {
@@ -30217,6 +30225,12 @@ fn hall_of_fame_with_entry_matches_the_original() {
 
 /// Matches `oracle/groups/window_system.c`.
 const KING_NATION_NAMES: i16 = 20;
+
+thread_local! {
+    /// Matches the runner of AboutWin_DoCredits: the task from which each task handled for
+    /// the window about the game presses a key in it.
+    static FIRST_ABOUT_KEY_TASK: Cell<usize> = const { Cell::new(usize::MAX) };
+}
 
 /// Which of a window's handlers of a left click, a right click and a key after it send the
 /// window away, a bit each, as the oracle's runner of KingRoom notes it.
@@ -60498,6 +60512,8 @@ mod credits_check {
             }
             AboutWindowParts {
                 window,
+                backdrop: Screen::default(),
+                saved_colors: [0; GAME_COLOR_BYTES],
                 page: Port {
                     width: self.page_size[0],
                     height: self.page_size[1],
@@ -60661,6 +60677,95 @@ mod credits_check {
             ported_results.extend(case.ported_results().0);
         }
         assert_matches_original("AboutWin_UpdateCredits", &oracle_input, &ported_results);
+    }
+
+    const ABOUT_BACKDROP_WINDOW: WindowRef = WindowRef(0x1060_a500);
+
+    /// A case of AboutWin_DoCredits: AboutWin_UpdateCredits's, the task the first key is
+    /// pressed at and the first saved colour.
+    #[derive(Clone, Copy)]
+    struct DoCreditsCase {
+        credits: CreditsCase,
+        first_key_task: i16,
+        first_saved_color: i16,
+    }
+
+    impl DoCreditsCase {
+        fn oracle_input(&self) -> Vec<u8> {
+            let mut bytes = self.credits.oracle_input();
+            bytes.extend(self.first_key_task.to_le_bytes());
+            bytes.extend(self.first_saved_color.to_le_bytes());
+            bytes
+        }
+
+        fn about(&self) -> AboutWindowParts {
+            let mut about = self.credits.about();
+            about.backdrop.window = ABOUT_BACKDROP_WINDOW;
+            about.window.table.handlers[Event::KeyDown as usize] = ABOUT_WIN_KEYS;
+            for (color, value) in about.saved_colors.iter_mut().zip(self.first_saved_color..) {
+                *color = value as u8;
+            }
+            about
+        }
+
+        /// The calls the routine makes, the case's stretch of them only, and what it
+        /// leaves behind.
+        fn ported_results(&self) -> (Vec<u8>, usize) {
+            let credits = &self.credits;
+            let mut game = credits.game();
+            let mut about = self.about();
+            let mut system = noting_system(credits.ticks as u32);
+            FIRST_ABOUT_KEY_TASK.with(|task| task.set(self.first_key_task as usize));
+            about_win_do_credits(&mut game, &mut system, &Controls::default(), &mut about);
+            FIRST_ABOUT_KEY_TASK.with(|task| task.set(usize::MAX));
+            let calls_made = system.calls.len();
+            let first_call_noted = (credits.first_call_noted as usize).min(calls_made);
+            system.calls.drain(..first_call_noted);
+            system.calls.truncate(NOTED_CALLS);
+            let mut bytes = Vec::new();
+            bytes.extend(game.about_step.to_le_bytes());
+            bytes.extend(about.start.to_le_bytes());
+            bytes.extend(about.last.to_le_bytes());
+            bytes.extend(about.shown.iter().flat_map(|shown| shown.to_le_bytes()));
+            bytes.extend(game.random.state.to_le_bytes());
+            extend_with_calls(&mut bytes, &system);
+            (bytes, calls_made)
+        }
+    }
+
+    /// AboutWin_UpdateCredits's cases, each step among them, with a key pressed at the first
+    /// task, the second or the third, so that the credits are sent away at once, after one
+    /// more step, or hurried first; saved colours of several patterns. The calls are compared
+    /// a stretch at a time.
+    ///
+    /// Left out: what `about_win_update_credits_matches_the_original` leaves out; clicks,
+    /// which `AboutWin_Mouse` handles as keys are handled.
+    #[test]
+    fn about_win_do_credits_matches_the_original() {
+        let mut dice = Dice(0x0c4f);
+        let mut cases = Vec::new();
+        for step in 0..=0x12i16 {
+            for first_key_task in 1..=3 {
+                let case = DoCreditsCase {
+                    credits: random_case(&mut dice, step),
+                    first_key_task,
+                    first_saved_color: dice.roll(0x100) as i16,
+                };
+                let (_, calls_made) = case.ported_results();
+                for first_call_noted in (0..=calls_made).step_by(NOTED_CALLS) {
+                    let mut stretch = case;
+                    stretch.credits.first_call_noted = first_call_noted as i16;
+                    cases.push(stretch);
+                }
+            }
+        }
+        let mut oracle_input = Vec::new();
+        let mut ported_results = Vec::new();
+        for case in &cases {
+            oracle_input.extend(case.oracle_input());
+            ported_results.extend(case.ported_results().0);
+        }
+        assert_matches_original("AboutWin_DoCredits", &oracle_input, &ported_results);
     }
 }
 
