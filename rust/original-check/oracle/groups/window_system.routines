@@ -431,7 +431,6 @@ MainWin_DefaultDesktop
 EventWin_Modal
 SuperWin_Execute
 GenerateTerrainTile
-GenerateTerrainMapRegion
 GenerateTerrainMap
 redraw_map_in_mode
 SuperWin_GoAway
@@ -756,3 +755,4 @@ unit_activate
 GameBrains_EndUnitTurn
 orders_wait
 GameBrains_UnitActivate
+negotiate_tribe
