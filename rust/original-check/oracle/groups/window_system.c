@@ -26513,6 +26513,7 @@ static void run_try_connect_cases(void) { run_popup_ask_cases(colonies_connected
  *         power's count of each kind of unit (one byte each).
  */
 extern void colony_plan(int colony);
+extern void foreign_colony(int colony);
 
 #define PLAN_SPECIALTIES 28
 #define PLAN_BUILD_NEEDS 6
@@ -26762,31 +26763,51 @@ static void write_the_plan(void)
     write_exactly(g_unit_tally, PLAN_POWERS * PLAN_TALLIED_KINDS);
 }
 
-static int colony_planned(void *name, int chosen, void *typed, int kind)
+static void plan_a_colony_with(void (*planning)(int colony))
 {
     struct create_case created;
     struct job_case given;
     struct colony_plan_case plan;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)kind;
     set_up_the_job(&created, &given);
     set_up_the_explored_pioneer_work();
     set_up_the_planned_connection();
     if (!read_exactly(&plan, sizeof plan))
         exit(1);
     set_up_the_plan(&created, &plan);
-    colony_plan(plan.colony);
+    planning(plan.colony);
     write_the_job(&created, 0);
     write_the_explored_pioneer_work();
     write_the_planned_connection();
     write_the_plan();
+}
+
+static int colony_planned(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    plan_a_colony_with(colony_plan);
     return 0;
 }
 
 static void run_colony_plan_cases(void) { run_popup_ask_cases(colony_planned); }
+
+/* foreign_colony
+ * Run as colony_plan's runner runs it.
+ */
+static int foreign_colony_planned(void *name, int chosen, void *typed, int kind)
+{
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    plan_a_colony_with(foreign_colony);
+    return 0;
+}
+
+static void run_foreign_colony_cases(void) { run_popup_ask_cases(foreign_colony_planned); }
 
 /* indian_make_peace
  * Run as popup_ask's runner runs it, the routine's answer standing for the popup's. The
@@ -29736,6 +29757,7 @@ const struct oracle_runner window_system_runners[] = {
     { "orders_clear", run_orders_clear_cases },
     { "try_connect", run_try_connect_cases },
     { "colony_plan", run_colony_plan_cases },
+    { "foreign_colony", run_foreign_colony_cases },
     { "GameBrains_SetViewMode", run_GameBrains_SetViewMode_cases },
     { "redraw_active_unit_tile", run_redraw_active_unit_tile_cases },
     { "MapWin_SlideIcon", run_MapWin_SlideIcon_cases },

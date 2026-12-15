@@ -424,6 +424,19 @@ pub fn colony_plan(
     game.is_colony_managed_by_computer = false;
 }
 
+/// The original's `foreign_colony`: a computer player's turn for one of its colonies, which
+/// is the colony's plan.
+pub fn foreign_colony(
+    game: &mut Game,
+    host: &mut impl LandingHost,
+    clock: &mut dyn TickClock,
+    controls: &mut Controls,
+    windows: &LandingWindows,
+    colony: i16,
+) {
+    colony_plan(game, host, clock, controls, windows, colony);
+}
+
 fn current_colony(game: &Game) -> &Colony {
     &game.colonies[game.current.colony_record]
 }

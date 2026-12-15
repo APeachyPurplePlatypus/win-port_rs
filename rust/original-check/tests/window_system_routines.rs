@@ -76,7 +76,7 @@ use colonization_rules::colony_misc_panel::{
     colony_win_draw_miscellaneous, colony_win_misc_button_click, BuildingButtonsShown,
 };
 use colonization_rules::colony_options::game_colony_options;
-use colonization_rules::colony_planning::colony_plan;
+use colonization_rules::colony_planning::{colony_plan, foreign_colony};
 use colonization_rules::colony_raids::resolve_raid;
 use colonization_rules::colony_refreshing::compute_colony_dynamic;
 use colonization_rules::colony_removal::delete_colony;
@@ -58203,22 +58203,7 @@ fn colony_plan_matches_the_original() {
         assert_asked_cases_as_the_original(
             "colony_plan",
             |game, system, controls, report, _, _, fonts| {
-                let colony = COLONY_PLANNED.with(Cell::get);
-                let mut clock = ClockReporting { ticks: 0 };
-                CREATE_MADE.with(|made| made.set(0));
-                let mini_map = MiniMapPicture {
-                    port: &Port::default(),
-                    screen: &Screen::default(),
-                    frame: &Rect::default(),
-                    map_area: &Rect::default(),
-                };
-                let windows = LandingWindows {
-                    report,
-                    mini_map: &mini_map,
-                    fonts,
-                };
-                colony_plan(game, system, &mut clock, controls, &windows, colony);
-                0
+                plan_the_colony_with(colony_plan, game, system, controls, report, fonts)
             },
             cases,
         );
@@ -58227,6 +58212,55 @@ fn colony_plan_matches_the_original() {
 
 const COLONY_PLAN_SEEDS: [u32; 3] = [0x6c01, 0x1234, 0xbeef];
 const COLONY_PLAN_CASES: usize = 2000;
+
+type ColonyPlanning =
+    fn(&mut Game, &mut NotingSystem, &mut dyn TickClock, &mut Controls, &LandingWindows, i16);
+
+fn plan_the_colony_with(
+    planning: ColonyPlanning,
+    game: &mut Game,
+    system: &mut NotingSystem,
+    controls: &mut Controls,
+    report: &ReportWindowParts,
+    fonts: PopupFonts,
+) -> i16 {
+    let colony = COLONY_PLANNED.with(Cell::get);
+    let mut clock = ClockReporting { ticks: 0 };
+    CREATE_MADE.with(|made| made.set(0));
+    let mini_map = MiniMapPicture {
+        port: &Port::default(),
+        screen: &Screen::default(),
+        frame: &Rect::default(),
+        map_area: &Rect::default(),
+    };
+    let windows = LandingWindows {
+        report,
+        mini_map: &mini_map,
+        fonts,
+    };
+    planning(game, system, &mut clock, controls, &windows, colony);
+    0
+}
+
+/// A computer power's turn for one of its colonies, on colony_plan's cases: one seed's
+/// worth, since the routine only passes the colony on.
+#[test]
+fn foreign_colony_matches_the_original() {
+    let mut dice = Dice(FOREIGN_COLONY_SEED);
+    let cases: Vec<AskCase> = (0..FOREIGN_COLONY_CASES)
+        .map(|_| random_colony_plan_case(&mut dice))
+        .collect();
+    assert_asked_cases_as_the_original(
+        "foreign_colony",
+        |game, system, controls, report, _, _, fonts| {
+            plan_the_colony_with(foreign_colony, game, system, controls, report, fonts)
+        },
+        cases,
+    );
+}
+
+const FOREIGN_COLONY_SEED: u32 = 0xf0c1;
+const FOREIGN_COLONY_CASES: usize = 300;
 
 /// The selected pioneer ordered to build a road, on squares a road or a settlement already and not, on land
 /// claimed by settlements of tribes at peace and not, paid for and not, with the price
