@@ -30227,6 +30227,55 @@ static int unit_outfitted(void *name, int number, void *typed, int kind)
 }
 static void run_europe_click_unit_cases(void) { run_popup_ask_cases(unit_outfitted); }
 
+/* stack_ship and find_orphan_cargo_units
+ * Run as move_to_top's runner runs them, the unit given being the ship for stack_ship. The
+ * put-down case goes on with:
+ * case:   whether a ship is already boarding (16-bit); each of SEARCHED_RECORDS units'
+ *         orders, cargo count and owner byte (one byte each), the owner bytes in place of
+ *         the put-down case's.
+ * answer: after what put_down_unit's runner writes, whether a ship is boarding (16-bit).
+ *         stack_ship answers nought. */
+struct boarding_case {
+    i16 boarding_before;
+    unsigned char orders[SEARCHED_RECORDS];
+    unsigned char cargo_counts[SEARCHED_RECORDS];
+    unsigned char owners[SEARCHED_RECORDS];
+} __attribute__((packed));
+
+extern void stack_ship(int ship);
+extern int find_orphan_cargo_units(int unit);
+
+#define BOARDING_RUNNER(routine, call)                                                     \
+    static int routine##_asked(void *name, int number, void *typed, int kind)              \
+    {                                                                                      \
+        struct put_down_case put;                                                          \
+        struct boarding_case boarding;                                                     \
+        int x;                                                                             \
+        int y;                                                                             \
+        int index;                                                                         \
+        int answer;                                                                        \
+                                                                                           \
+        (void)name;                                                                        \
+        (void)typed;                                                                       \
+        set_up_the_square_put_down(&put, 0, number, kind, &x, &y);                         \
+        if (!read_exactly(&boarding, sizeof boarding))                                     \
+            exit(1);                                                                       \
+        for (index = 0; index < SEARCHED_RECORDS; index++) {                               \
+            g_units[index].orders = boarding.orders[index];                                \
+            g_units[index].cargo_count = boarding.cargo_counts[index];                     \
+            g_units[index].flags = boarding.owners[index];                                 \
+        }                                                                                  \
+        g_boarding_in_progress = boarding.boarding_before;                                 \
+        answer = (call);                                                                   \
+        write_what_was_put_down();                                                         \
+        write_i16(g_boarding_in_progress);                                                 \
+        return answer;                                                                     \
+    }                                                                                      \
+    static void run_##routine##_cases(void) { run_popup_ask_cases(routine##_asked); }
+
+BOARDING_RUNNER(stack_ship, (stack_ship(number), 0))
+BOARDING_RUNNER(find_orphan_cargo_units, find_orphan_cargo_units(number))
+
 /* transit_class
  * Run as put_down_unit's runner runs it on the current power's square in Europe, which is
  * the place crossed from; the power is also the one on turn, and the offset of the place
@@ -31266,6 +31315,8 @@ const struct oracle_runner window_system_runners[] = {
     { "move_to_top", run_move_to_top_cases },
     { "ColonyWin_ColonyClickUnits", run_ColonyWin_ColonyClickUnits_cases },
     { "europe_click_unit", run_europe_click_unit_cases },
+    { "stack_ship", run_stack_ship_cases },
+    { "find_orphan_cargo_units", run_find_orphan_cargo_units_cases },
     { "tribe_mission", run_tribe_mission_cases },
     { "tribe_heresy", run_tribe_heresy_cases },
     { "tribe_extortion", run_tribe_extortion_cases },

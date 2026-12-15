@@ -322,6 +322,7 @@ pub mod settlement;
 pub mod settlement_turn;
 pub mod shared_host;
 pub mod sheet_pictures;
+pub mod ship_boarding;
 pub mod shutdown;
 pub mod sieges;
 pub mod sighting;
