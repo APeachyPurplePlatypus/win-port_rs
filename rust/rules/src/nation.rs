@@ -80,7 +80,7 @@ pub const TRADE_GOLD_OFFSET: usize = 124;
 pub const TRADE_AMOUNT_OFFSET: usize = 188;
 /// A second count kept in step with the first.
 pub const SOLD_AMOUNT_OFFSET: usize = 252;
-const CONTROL_OFFSET: usize = 49;
+pub const CONTROL_OFFSET: usize = 49;
 const COLONY_NAMES_USED_OFFSET: usize = 50;
 pub const COUNTRY_OFFSET: usize = 24;
 pub const LEADER_NAME_OFFSET: usize = 0;

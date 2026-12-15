@@ -17054,6 +17054,9 @@ extern Font *g_popup_font_small;
     "INDIANCOMMENT\0The %STRING0 greet the %STRING1\n\0" \
     "INDIANCITY\0The %STRING1 ask the %STRING0 of %STRING3 for %NUMBER0 %STRING2\n@OPTIONS\nNo.\nMaybe.\nGive.\n\0" \
     "INDIANWAGONS\0The %STRING1 ask the %STRING0 for %NUMBER0 %STRING2\n@OPTIONS\nNo.\nGive.\n\0" \
+    "REBELUP\0Rebels of %STRING0 rise to %NUMBER0 in a hundred\n\0" \
+    "REBELUP50\0Rebels of %STRING0 are now %NUMBER0 in a hundred\n\0" \
+    "REBELDOWN\0Rebels of %STRING0 fall to %NUMBER0 in a hundred\n\0" \
     "MERCENARIES\0%STRING0 offers %STRING1 for %NUMBER0\n@OPTIONS\nNo.\nLater.\nPay.\n\0" \
     "INDEPENDENCE\0%STRING0 signs the Declaration\n\0" \
     "ALREADYREVOLUTION\0Independence is declared\n\0" \
@@ -22948,39 +22951,124 @@ struct war_turn_case {
     i16 regulars_name;
 } __attribute__((packed));
 
-static int war_turn_taken(void *name, int chosen, void *typed, int kind)
+/* Reads and puts in place the landing's, the offer's, the invasion's and the war turn's
+ * cases, the invasion's before the offer's, whose names it would otherwise clear. */
+static void set_up_the_war_turn(struct war_turn_case *turn)
 {
     struct mercenary_offer_case offer;
     struct king_invasion_case invasion;
-    struct war_turn_case turn;
     int power;
 
-    (void)name;
-    (void)chosen;
-    (void)typed;
-    (void)kind;
     set_up_the_landing();
     if (!read_exactly(&offer, sizeof offer) || !read_exactly(&invasion, sizeof invasion)
-        || !read_exactly(&turn, sizeof turn))
+        || !read_exactly(turn, sizeof *turn))
         exit(1);
     set_up_the_king_invasion(&invasion);
     set_up_the_mercenary_offer(&offer);
     for (power = 0; power < EXPLORE_POWERS; power++)
-        g_nations[power].flags = turn.flags[power];
-    g_unit_types[WAR_REGULARS].name = turn.regulars_name;
-    copy_to_port_listener = note_copy_to_port;
-    revolution_check(turn.nation);
-    copy_to_port_listener = 0;
+        g_nations[power].flags = turn->flags[power];
+    g_unit_types[WAR_REGULARS].name = turn->regulars_name;
+}
+
+static void write_the_war_turn(void)
+{
+    int power;
+
     put_back_the_bytes_before_the_units();
     write_the_landing();
     write_the_mercenary_offer();
     write_the_royal_forces();
     for (power = 0; power < EXPLORE_POWERS; power++)
         write_exactly(&g_nations[power].flags, 1);
+}
+
+static int war_turn_taken(void *name, int chosen, void *typed, int kind)
+{
+    struct war_turn_case turn;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_war_turn(&turn);
+    copy_to_port_listener = note_copy_to_port;
+    revolution_check(turn.nation);
+    copy_to_port_listener = 0;
+    write_the_war_turn();
     return 0;
 }
 
 static void run_revolution_check_cases(void) { run_popup_ask_cases(war_turn_taken); }
+
+/* rebel_check
+ * Run as revolution_check's runner runs it, on the same case, which goes on with the year,
+ * the rebel step (16-bit each), and each power's war chest (32-bit), bells total (16-bit),
+ * free colonists and population (one byte each). REBELUP, REBELUP50, REBELDOWN and KINGBUY
+ * are among the texts served, shown with the original popm
+ * (window_system.redirected_routines).
+ * answer: before popup_ask's answer, as revolution_check's, then the rebel sentiment, the
+ * rebel step and the mother country (16-bit each), and each power's rebel support (one
+ * byte), war chest (32-bit) and bells total (16-bit) */
+extern void rebel_check(int nation);
+
+struct rebel_turn_case {
+    i16 year;
+    i16 rebel_step;
+    i32 war_chests[EXPLORE_POWERS];
+    i16 bells_totals[EXPLORE_POWERS];
+    unsigned char free_colonists[EXPLORE_POWERS];
+    unsigned char populations[EXPLORE_POWERS];
+    signed char controls[EXPLORE_POWERS];
+    unsigned char woodcuts_seen[4];
+    i16 rebel_sentiment;
+    unsigned char supports[EXPLORE_POWERS];
+    unsigned char colony_counts[EXPLORE_POWERS];
+    unsigned char ship_counts[EXPLORE_POWERS];
+} __attribute__((packed));
+
+static int rebels_checked(void *name, int chosen, void *typed, int kind)
+{
+    struct war_turn_case turn;
+    struct rebel_turn_case rebels;
+    int power;
+
+    (void)name;
+    (void)chosen;
+    (void)typed;
+    (void)kind;
+    set_up_the_war_turn(&turn);
+    if (!read_exactly(&rebels, sizeof rebels))
+        exit(1);
+    g_game.year = rebels.year;
+    g_game.rebel_step = rebels.rebel_step;
+    for (power = 0; power < EXPLORE_POWERS; power++) {
+        g_nations[power].royal_gold = rebels.war_chests[power];
+        g_nations[power].bells_total = rebels.bells_totals[power];
+        g_nation_free_colonists[power] = rebels.free_colonists[power];
+        g_nation_population[power] = rebels.populations[power];
+        g_nation_text[power].control = rebels.controls[power];
+        g_nations[power].support = rebels.supports[power];
+    }
+    g_game.rebel_sentiment = rebels.rebel_sentiment;
+    __builtin_memcpy(g_nation_colony_count, rebels.colony_counts, sizeof rebels.colony_counts);
+    __builtin_memcpy(g_nation_ship_count, rebels.ship_counts, sizeof rebels.ship_counts);
+    __builtin_memcpy(g_game.woodcuts_seen, rebels.woodcuts_seen, sizeof rebels.woodcuts_seen);
+    copy_to_port_listener = note_copy_to_port;
+    rebel_check(turn.nation);
+    copy_to_port_listener = 0;
+    write_the_war_turn();
+    write_i16(g_game.rebel_sentiment);
+    write_i16(g_game.rebel_step);
+    write_i16(g_game.mother_country_idx);
+    for (power = 0; power < EXPLORE_POWERS; power++) {
+        write_exactly(&g_nations[power].support, 1);
+        write_exactly(&g_nations[power].royal_gold, 4);
+        write_exactly(&g_nations[power].bells_total, 2);
+    }
+    return 0;
+}
+
+static void run_rebel_check_cases(void) { run_popup_ask_cases(rebels_checked); }
 
 /* negotiate_tribe
  * Run as allied_invasion's runner sets up its case, which goes on with the visiting power,
@@ -25941,6 +26029,28 @@ __attribute__((weak)) int pissed_as_laid_out(int tribe, int nation)
     return anger;
 }
 
+/* The 1995 program keeps the game header just before the powers' texts, so a power before
+ * the first reads its control byte from the header's last bytes (B134). */
+_Static_assert(sizeof(GameState) == 142, "the game header is 142 bytes in the 1995 program");
+
+extern int type_of_army(int kind, int nation);
+
+__attribute__((weak)) int type_of_army_as_laid_out(int kind, int nation)
+{
+    int position = (int)sizeof(GameState) + nation * (int)sizeof(NationText) + (int)__builtin_offsetof(NationText, control);
+    signed char first_control = g_nation_text[0].control;
+    int army;
+
+    if (nation >= 0)
+        return type_of_army(kind, nation);
+    if (position < 0)
+        exit(1);
+    g_nation_text[0].control = ((signed char *)&g_game)[position];
+    army = type_of_army(kind, 0);
+    g_nation_text[0].control = first_control;
+    return army;
+}
+
 static int peace_made(void *name, int chosen, void *typed, int kind)
 {
     struct peace_case peace;
@@ -28834,6 +28944,7 @@ const struct oracle_runner window_system_runners[] = {
     { "king_invasion", run_king_invasion_cases },
     { "buy_mercs", run_buy_mercs_cases },
     { "revolution_check", run_revolution_check_cases },
+    { "rebel_check", run_rebel_check_cases },
     { "negotiate_tribe", run_negotiate_tribe_cases },
     { "MiniWin_HighlightActiveUnit", run_MiniWin_HighlightActiveUnit_cases },
     { "win_set_caption_1048_d48b", run_win_set_caption_1048_d48b_cases },

@@ -130,6 +130,7 @@ const REBEL_SENTIMENT_OFFSET: usize = 80;
 const MOTHER_COUNTRY_OFFSET: usize = 82;
 const INTERVENTION_NATION_OFFSET: usize = 84;
 const MERCENARY_NATION_OFFSET: usize = 86;
+const REBEL_STEP_OFFSET: usize = 88;
 const ROYAL_FORCES_OFFSET: usize = 90;
 const INTERVENTION_FORCES_OFFSET: usize = 98;
 /// The kinds of unit a force is counted in: regulars, cavalry, men-of-war and artillery.
@@ -470,6 +471,15 @@ impl GameHeader {
 
     pub fn set_mercenary_nation(&mut self, nation: i16) {
         write_i16(&mut self.0, MERCENARY_NATION_OFFSET, nation);
+    }
+
+    /// The last step of ten percent of rebel sentiment the player was told of.
+    pub fn rebel_step(&self) -> i16 {
+        read_i16(&self.0, REBEL_STEP_OFFSET)
+    }
+
+    pub fn set_rebel_step(&mut self, step: i16) {
+        write_i16(&mut self.0, REBEL_STEP_OFFSET, step);
     }
 
     /// The Crown's expeditionary force still to come, by kind of unit.

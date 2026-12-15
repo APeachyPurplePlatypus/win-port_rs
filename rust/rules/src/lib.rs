@@ -280,6 +280,7 @@ pub mod promotions;
 pub mod purchase;
 pub mod random;
 pub mod ranking;
+pub mod rebel_sentiment;
 pub mod record;
 pub mod recruit;
 pub mod region_numbering;
